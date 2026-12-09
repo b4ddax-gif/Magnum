@@ -1,0 +1,79 @@
+name: MAGNUM BOOK APK Builder
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify ZIP
+        run: |
+          echo "Checking source ZIP..."
+          ls -lh magnum-book.zip
+          file magnum-book.zip
+          python3 -c "import zipfile; assert zipfile.is_zipfile('magnum-book.zip'), 'Invalid ZIP file'; print('ZIP is valid')"
+
+      - name: Extract ZIP
+        run: |
+          mkdir -p source
+          unzip -o magnum-book.zip -d source
+          echo "Extraction successful"
+
+      - name: Detect Project
+        run: |
+          echo "Project files:"
+          find source -maxdepth 3 -type f | head -100
+
+          if find source -name package.json -type f | grep -q .; then
+            echo "PROJECT_TYPE=web" >> $GITHUB_ENV
+            echo "Web project detected"
+          elif find source -name gradlew -type f | grep -q .; then
+            echo "PROJECT_TYPE=android" >> $GITHUB_ENV
+            echo "Android project detected"
+          else
+            echo "No supported project found"
+            exit 1
+          fi
+
+      - name: Setup Node
+        if: env.PROJECT_TYPE == 'web'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Web Project
+        if: env.PROJECT_TYPE == 'web'
+        run: |
+          cd "$(dirname "$(find source -name package.json -type f | head -1)")"
+          npm install
+          npm run build
+
+      - name: Setup Java
+        if: env.PROJECT_TYPE == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Native APK
+        if: env.PROJECT_TYPE == 'android'
+        run: |
+          cd "$(dirname "$(find source -name gradlew -type f | head -1)")"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Android APK
+        if: env.PROJECT_TYPE == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAGNUM-BOOK-APK
+          path: source/**/build/outputs/apk/debug/*.apk
+          
