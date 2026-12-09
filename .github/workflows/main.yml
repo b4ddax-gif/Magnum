@@ -1,4 +1,5 @@
-name: MAGNUM BOOK APK Builder
+
+name: MAGNUM BOOK APK Builder V7
 
 on:
   workflow_dispatch:
@@ -14,66 +15,73 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Verify ZIP
-        run: |
-          echo "Checking source ZIP..."
-          ls -lh magnum-book.zip
-          file magnum-book.zip
-          python3 -c "import zipfile; assert zipfile.is_zipfile('magnum-book.zip'), 'Invalid ZIP file'; print('ZIP is valid')"
-
       - name: Extract ZIP
         run: |
           mkdir -p source
           unzip -o magnum-book.zip -d source
-          echo "Extraction successful"
 
-      - name: Detect Project
-        run: |
-          echo "Project files:"
-          find source -maxdepth 3 -type f | head -100
-
-          if find source -name package.json -type f | grep -q .; then
-            echo "PROJECT_TYPE=web" >> $GITHUB_ENV
-            echo "Web project detected"
-          elif find source -name gradlew -type f | grep -q .; then
-            echo "PROJECT_TYPE=android" >> $GITHUB_ENV
-            echo "Android project detected"
-          else
-            echo "No supported project found"
-            exit 1
-          fi
-
-      - name: Setup Node
-        if: env.PROJECT_TYPE == 'web'
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Build Web Project
-        if: env.PROJECT_TYPE == 'web'
-        run: |
-          cd "$(dirname "$(find source -name package.json -type f | head -1)")"
-          npm install
-          npm run build
-
       - name: Setup Java
-        if: env.PROJECT_TYPE == 'android'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Build Native APK
-        if: env.PROJECT_TYPE == 'android'
+      - name: Find Project
         run: |
-          cd "$(dirname "$(find source -name gradlew -type f | head -1)")"
+          PACKAGE=$(find source -name package.json -type f | head -1)
+          if [ -z "$PACKAGE" ]; then
+            echo "package.json missing"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$PACKAGE")" >> $GITHUB_ENV
+
+      - name: Install Dependencies
+        run: |
+          cd "$PROJECT_DIR"
+          npm install --legacy-peer-deps
+
+      - name: Install Capacitor
+        run: |
+          cd "$PROJECT_DIR"
+          npm install @capacitor/core @capacitor/android --legacy-peer-deps
+          npm install -D @capacitor/cli --legacy-peer-deps
+
+      - name: Configure Capacitor
+        run: |
+          cd "$PROJECT_DIR"
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.magnum.book",
+            "appName": "MAGNUM BOOK",
+            "webDir": "dist"
+          }
+          EOF
+
+      - name: Build Web Application
+        run: |
+          cd "$PROJECT_DIR"
+          npm run build
+
+      - name: Generate Android Project
+        run: |
+          cd "$PROJECT_DIR"
+          npx cap add android
+          npx cap sync android
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR/android"
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload Android APK
-        if: env.PROJECT_TYPE == 'android'
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MAGNUM-BOOK-APK
-          path: source/**/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/*.apk
           
